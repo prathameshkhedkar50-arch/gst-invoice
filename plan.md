@@ -1,281 +1,289 @@
-# GST Invoice Processor: Project Plan
+# GST Invoice Processor - Project Plan
 
-One shared Spring Boot app that serves multiple shops. Each shop gets its own config (name, GSTIN, fields, products), accesses the app with a **token (no login)**, and can **create GST bills** and **scan supplier invoices**. Only the **admin logs in** and generates tokens.
+## 1. Product Overview
 
----
+A simple, multi-tenant billing application for small local shops.
 
-## 1. Goals
+- The **admin** (you) runs one server and manages all shops.
+- Each **shop** gets one shopkeeper login (username + password) created by the admin.
+- The shopkeeper manages their own **products**, creates **bills** for customers, and stores their bill history.
+- **GST is optional per shop**: shops with a GSTIN get GST tax lines on bills; shops without one get plain bills.
+- Every shop's data is fully isolated from every other shop.
+- The admin can **disable** a shop (for example, when payment is not received). A disabled shop cannot log in, but its data is kept and can be re-enabled.
 
-- Demo-ready in a few weeks, with a lean codebase.
-- Onboarding a new shop = admin fills a form (or imports a JSON), generates a token, shares a link. No code change, no redeploy.
-- Fields are dynamic: each shop can define extra fields on bills and products.
-- Real GST logic: CGST/SGST vs IGST, HSN, rounding, validation.
+## 2. Roles
 
-## 2. Tech Stack
+| Role | Who | Can do |
+|------|-----|--------|
+| ADMIN | You (one or more admin accounts) | Create shops, create shop accounts, enable/disable shops, reset shop passwords, view all shops' usage, view and download old bills |
+| SHOP | One shopkeeper per shop | Log in, manage own products, create bills, view/download own bills, view own GST summary and CSV export |
 
-| Layer | Choice |
-|---|---|
-| Language / Framework | Java 21, Spring Boot 3.x (Web, Data JPA, Security, Validation) |
-| Database | PostgreSQL (JSONB for dynamic fields) |
-| UI | Static HTML + Bootstrap 5 + vanilla JS (served from Spring Boot, no separate frontend build) |
-| Invoice scan | Vision LLM API (image/PDF in, JSON out). Optional fallback: Tess4J OCR |
-| PDF output | OpenPDF (or Thymeleaf template to PDF) |
-| Config | `application.properties` only (no YAML, no extra config files) |
-| Build | Maven |
+## 3. Decisions (confirmed)
 
-## 3. Multi-Tenancy Approach
+1. **GST-free bills:** when the shop has no GSTIN, the bill shows no tax lines and is labelled **"Bill of Supply"**.
+2. **One login per shop:** each shop has exactly one shopkeeper account.
+3. **Suspension:** disabling a shop blocks login only. No data is deleted. Re-enabling restores access.
+4. **Scan / AI invoice reading:** removed completely (controllers, services, purchases, scan UI, `AI_*` settings, `AI_API_KEY`).
+5. **Bill numbering:** automatic, per shop, per financial year, format `PREFIX/FY/0001`.
+6. **Reports:** monthly GST summary and CSV export are kept.
+7. **Deployment:** runs on the admin's own PC for now. No HTTPS or public domain yet.
+8. **After disable:** a disabled shop cannot log in. The admin can still view and download that shop's old bills from the admin side.
 
-**Shared database, shared schema, `shop_id` column on every tenant table.** Simplest to run and demo.
+## 4. Authentication Model
 
-- Every request to `/api/**` resolves the shop from the token.
-- A `ShopContext` (ThreadLocal) holds the current shop for the request.
-- Every repository query filters by `shop_id`. Never trust a `shop_id` sent from the client.
+- **Replaces** the current token-link system (`#token=` URLs and `X-Shop-Token` header). Tokens are removed entirely.
+- **Single login page** for both roles (`/admin-login.html`). The user's role decides the landing page:
+  - ADMIN -> `/admin.html`
+  - SHOP -> `/app.html`
+- Passwords are stored as **BCrypt hashes** only. Plain passwords are never stored.
+- Sessions use Spring Security's session cookie (form login). CSRF protection stays on for form posts.
+- A disabled shop's account is rejected at login, and any active session is invalidated on the next request.
+- Logout works for both roles.
 
-## 4. Access Model (Token, No Login)
+## 5. Data Model
 
-### Admin
-- Single admin, credentials in `application.properties` (password stored as a BCrypt hash).
-- Spring Security form login protects `/admin/**` and `/admin-api/**` only.
-- Admin can: create/edit/disable shops, edit shop config, generate/revoke tokens, view usage.
+### users
+| Column | Type | Notes |
+|--------|------|-------|
+| id | bigint PK | |
+| username | varchar, unique | login name |
+| password_hash | varchar | BCrypt, prefixed `{bcrypt}` |
+| name | varchar | display name |
+| mobile | varchar | optional |
+| role | varchar | `ADMIN` or `SHOP` |
+| shop_id | bigint FK -> shops, nullable | set for SHOP accounts, null for ADMIN |
+| active | boolean | false blocks login |
 
-### Shop users
-- Token is sent as header `X-Shop-Token: <token>`.
-- The shop opens a link like `https://yourapp/app.html#token=XXXX`. The page saves it in `localStorage` and attaches it to every call.
-- Token format: `gst_<random 32 chars>` (generated with `SecureRandom`).
-- **Store only the SHA-256 hash in DB.** Show the plain token once at generation time.
-- Token fields: `shop_id`, `label`, `expires_at` (nullable), `revoked`, `last_used_at`.
-- A shop can have multiple tokens (for example owner and staff) and each can be revoked separately.
+### shops
+Existing table. Used fields: `code` (unique short ID), `name`, `config` (JSON), `active`.
+- `config.gstin` optional. When empty, the shop is a GST-free shop.
+- `config.stateCode`, `config.address`, `config.phone`, `config.invoicePrefix`, `config.financialYearStart`, `config.defaultGstRate`, `config.billFields`, `config.productFields`.
 
-### Request flow
-```
-Request -> TokenFilter (reads X-Shop-Token)
-        -> hash it -> find active token -> load shop
-        -> set ShopContext -> controller -> repository (filtered by shop_id)
-        -> clear ShopContext
-```
-Invalid, revoked or expired token returns `401`.
+### products
+Existing table: name, description, price, hsn_code, unit, gst_rate, custom_fields (JSON), active, shop_id.
 
-## 5. Dynamic Fields (Shop Config)
+### invoices (bills)
+Existing table: invoice_number, invoice_date, due_date, customer name/GSTIN/address/state, totals, type (`SALE`), status (`CONFIRMED`), source (`MANUAL`), shop_id, custom_fields.
+- Purchase-related fields (`scan_raw`, `scan_file_path`, `scan_mime`, `validation`) are no longer used after scan removal.
 
-Each shop has a `config` JSON (JSONB column) that the admin edits from a form:
+### invoice_items, invoice_seq
+Existing, unchanged.
 
-```json
-{
-  "shopName": "Sharma General Store",
-  "gstin": "27ABCDE1234F1Z5",
-  "stateCode": "27",
-  "address": "Shivajinagar, Pune",
-  "phone": "9876543210",
-  "invoicePrefix": "SGS",
-  "financialYearStart": "04",
-  "defaultGstRate": 18,
-  "billFields": [
-    { "key": "vehicleNo", "label": "Vehicle No", "type": "text", "required": false },
-    { "key": "paymentMode", "label": "Payment Mode", "type": "select", "options": ["Cash", "UPI", "Card"] }
-  ],
-  "productFields": [
-    { "key": "batchNo", "label": "Batch No", "type": "text" },
-    { "key": "expiry", "label": "Expiry", "type": "date" }
-  ],
-  "scanFields": ["supplierName", "supplierGstin", "invoiceNo", "invoiceDate", "taxableAmount", "cgst", "sgst", "igst", "total"],
-  "limits": { "scansPerDay": 50 }
-}
-```
+### Removed tables/entities
+- `access_tokens` (AccessToken) - removed.
+- `scan_usage` (ScanUsage) - removed.
+- Purchase invoices (`type = PURCHASE`, `source = SCAN`) - removed from the UI and reports.
 
-- **Fixed core fields** (always present): invoice no, date, customer/supplier, GSTIN, items, tax, total.
-- **Custom fields** are stored in a `custom` JSONB column on bills and products.
-- The UI reads the config on load (`GET /api/config`) and renders extra inputs automatically.
-- Supported field types in v1: `text`, `number`, `date`, `select`.
-- The same config also builds the extraction prompt for scans, so the AI only extracts what that shop cares about.
+## 6. Configuration
 
-## 6. Features
+### Environment variables (final)
+| Variable | Required | Purpose |
+|----------|----------|---------|
+| DB_URL | yes | PostgreSQL JDBC URL |
+| DB_USER | yes | DB user |
+| DB_PASSWORD | yes | DB password |
+| APP_ADMIN_USERNAME | yes | first admin username, created on first start |
+| APP_ADMIN_PASSWORD | yes (first run) | first admin password, BCrypt-hashed on creation, never stored in plain text |
+| APP_SEED | no | load sample shops on startup |
 
-### A. Billing (sales invoices)
-1. Product master per shop (name, HSN, unit, rate, GST %, custom fields).
-2. Create bill: pick customer details, add line items, auto-calculate totals.
-3. GST logic:
-   - Shop state == customer state: **CGST + SGST** (half each).
-   - Different state: **IGST**.
-   - Per-item rounding rules plus a final round-off line.
-4. Invoice number: `PREFIX/FY/0001`, sequence per shop per financial year (use a locked counter row to avoid duplicates).
-5. Download bill as PDF with shop name, GSTIN, address, and the custom fields.
+### Removed variables
+- `APP_ADMIN_PASSWORD_HASH` - replaced by `APP_ADMIN_PASSWORD`.
+- `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` - removed with scan.
 
-### B. Supplier invoice scan (purchase invoices)
-1. Upload image or PDF.
-2. Backend sends the file plus a prompt (built from the shop's `scanFields`) to the vision LLM. Response is forced to JSON.
-3. **Validation layer** (this is what makes it more than a wrapper):
-   - GSTIN format regex and checksum check
-   - Taxable + taxes == total (tolerance of Rs. 1)
-   - CGST == SGST, or IGST only
-   - Date parsing and duplicate detection (same supplier GSTIN + invoice no)
-4. Result is saved with status `NEEDS_REVIEW` or `OK`. Fields that failed validation are highlighted.
-5. User edits and confirms in the UI, then the status becomes `CONFIRMED`.
-6. Per-shop daily scan limit (from config) to control API cost.
+## 7. Features by Screen
 
-### C. Reports
-- Monthly GST summary: sales tax collected vs purchase tax paid (input credit view).
-- Export CSV of sales and purchases for a date range.
+### Admin screens (`/admin.html`)
+- **Shops list:** code, name, active status, bills created, last activity.
+- **Create shop:** shop code, shop name, shop details (address, phone, optional GSTIN, state code, invoice prefix, FY start, default GST rate), and the shopkeeper's username + password.
+- **Edit shop:** update shop details.
+- **Enable / disable shop:** toggle; a disabled shop's login is blocked.
+- **Reset shopkeeper password:** set a new password for a shop's account.
+- **View shop bills:** read-only list and PDF download for any shop, including disabled ones.
 
-### D. Admin panel
-- Shops list, create/edit shop (config JSON editor with form helpers).
-- Generate / revoke token, copy shop link.
-- Usage counters: bills created, scans used, last active.
+### Shopkeeper screens (`/app.html`)
+- **Products:** list, add, edit, delete (own shop only).
+- **New bill:** customer name, optional customer GSTIN, address, state, invoice date, line items (product pick or free text), quantity, rate, discount, GST % per line.
+  - If the shop has a GSTIN: CGST+SGST (same state) or IGST (different state) are calculated and shown.
+  - If the shop has no GSTIN: no tax lines; bill is labelled "Bill of Supply".
+- **Bills list:** filter by date and search (customer or invoice number), view, download PDF.
+- **Reports:** monthly GST summary (only meaningful for GST shops) and CSV export by date range.
+- **Logout.**
 
-## 7. Database Schema (PostgreSQL)
+## 8. API (after the change)
 
-```
-shops          (id, code, name, config JSONB, active, created_at)
-access_tokens  (id, shop_id, token_hash, label, expires_at, revoked, last_used_at, created_at)
-products       (id, shop_id, name, hsn, unit, rate, gst_rate, custom JSONB, active)
-invoices       (id, shop_id, type [SALE|PURCHASE], invoice_no, invoice_date,
-                party_name, party_gstin, party_state_code,
-                taxable_amount, cgst, sgst, igst, round_off, total,
-                status [DRAFT|NEEDS_REVIEW|CONFIRMED], source [MANUAL|SCAN],
-                custom JSONB, scan_raw JSONB, created_at)
-invoice_items  (id, invoice_id, product_id NULL, description, hsn, qty, rate,
-                gst_rate, taxable, cgst, sgst, igst, total)
-invoice_seq    (shop_id, fy, last_no)       -- PK (shop_id, fy)
-scan_usage     (shop_id, day, count)        -- PK (shop_id, day)
-```
+Authentication: session cookie from form login. All `/api/**` require SHOP role; `/admin-api/**` require ADMIN role.
 
-Indexes: `(shop_id, invoice_date)`, `(shop_id, party_gstin, invoice_no)`, `token_hash` (unique).
-
-## 8. API Endpoints
-
-**Admin (session login)**
+### Admin API (`/admin-api`)
 | Method | Path | Purpose |
-|---|---|---|
-| POST | `/admin-api/shops` | Create shop with config |
-| PUT | `/admin-api/shops/{id}` | Update shop and config |
-| GET | `/admin-api/shops` | List shops |
-| POST | `/admin-api/shops/{id}/tokens` | Generate token (returns plain token once) |
-| DELETE | `/admin-api/tokens/{id}` | Revoke token |
+|--------|------|---------|
+| GET | /shops | list shops |
+| POST | /shops | create shop + shopkeeper account |
+| PUT | /shops/{id} | update shop details |
+| PUT | /shops/{id}/active | enable or disable shop |
+| PUT | /shops/{id}/password | reset shopkeeper password |
+| GET | /shops/usage | usage stats per shop |
+| GET | /shops/{id}/bills | list a shop's bills (read-only) |
+| GET | /bills/{id}/pdf | download any bill PDF (admin) |
 
-**Shop (X-Shop-Token)**
+### Shop API (`/api`)
 | Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/config` | Shop config for dynamic UI |
-| GET/POST/PUT | `/api/products` | Product master |
-| POST | `/api/bills` | Create sales bill |
-| GET | `/api/bills`, `/api/bills/{id}` | List / view |
-| GET | `/api/bills/{id}/pdf` | Download PDF |
-| POST | `/api/scan` | Upload supplier invoice, get extracted JSON |
-| PUT | `/api/purchases/{id}` | Correct and confirm scanned data |
-| GET | `/api/reports/gst-summary?month=YYYY-MM` | Monthly summary |
-| GET | `/api/reports/export?from=&to=&type=` | CSV export |
+|--------|------|---------|
+| GET | /config | own shop config |
+| GET/POST/PUT/DELETE | /products | own product master |
+| POST | /bills | create bill |
+| GET | /bills | list own bills (filters) |
+| GET | /bills/{id} | view own bill |
+| GET | /bills/{id}/pdf | download own bill PDF |
+| GET | /reports/gst-summary | monthly summary (GST shops) |
+| GET | /reports/export | CSV export |
 
-## 9. Lean Folder Structure
+### Removed endpoints
+- All `/admin-api/shops/{id}/tokens` and `/admin-api/tokens/{id}`.
+- All `/api/scan`, `/api/purchases`, `/api/scan/remaining`.
+- `X-Shop-Token` header support.
 
-Single package, few classes, grouped by layer rather than deep nesting.
+## 9. Security Rules
 
-```
-gst-invoice/
-├── pom.xml
-├── plan.md
-└── src/main/
-    ├── java/com/yourname/gst/
-    │   ├── GstApplication.java
-    │   ├── Models.java            // JPA entities (Shop, Token, Product, Invoice, Item)
-    │   ├── Repos.java             // all Spring Data repositories
-    │   ├── Security.java          // admin SecurityConfig + TokenFilter + ShopContext
-    │   ├── AdminController.java   // shops + tokens
-    │   ├── ShopController.java    // config, products, bills, reports
-    │   ├── ScanController.java    // upload + extraction endpoint
-    │   ├── GstService.java        // tax calc, numbering, validation
-    │   ├── ScanService.java       // LLM call, prompt builder, validators
-    │   └── PdfService.java        // bill PDF
-    └── resources/
-        ├── application.properties
-        └── static/
-            ├── admin.html         // admin panel (Bootstrap)
-            ├── app.html           // shop app (Bootstrap)
-            └── app.js             // shared JS: token handling, dynamic forms
-```
+- Every query on shop data is filtered by the logged-in user's `shop_id`. A shopkeeper can never read another shop's data.
+- Admin-only endpoints reject SHOP users (role check).
+- Disabled shops are rejected at login and on each request while the session is active.
+- Passwords: BCrypt only. Admin password reset sets a new hash; old password stops working.
+- CSRF protection stays enabled for form posts.
+- No secrets in code or in committed files. `.env` stays out of version control.
+- Error responses do not expose stack traces (`server.error.include-stacktrace=never`).
 
-If it grows, split `Models.java` and `Repos.java` later. Start small.
+## 10. Build Steps
 
-## 10. application.properties (everything configurable here)
+Each step is compiled (`mvn -q compile`) and checked before the next one starts.
+Status key: **[DONE]**, **[PENDING]**.
 
-```properties
-# Server
-server.port=8080
+### Progress
 
-# Database
-spring.datasource.url=jdbc:postgresql://localhost:5432/gstdb
-spring.datasource.username=postgres
-spring.datasource.password=changeme
-spring.jpa.hibernate.ddl-auto=update
+| Step | Title | Status |
+|------|-------|--------|
+| 1 | Users and roles (shop link on users) | DONE |
+| 2 | Role-aware login and disabled-shop block | DONE |
+| 3 | Admin creates shop + shopkeeper account | DONE |
+| 4 | Enable/disable shop and reset password | DONE |
+| 5 | Shop API uses session instead of token | DONE |
+| 6 | Remove tokens | DONE |
+| 7 | Update shop UI (login, logout, no token links) | DONE |
+| 8 | Remove scan feature | DONE |
+| 9 | Remove purchases from reports | DONE |
+| 10 | Update config files and docs | DONE |
+| 11 | End-to-end test | PENDING |
 
-# Admin (BCrypt hash, never plain text)
-app.admin.username=admin
-app.admin.password-hash={bcrypt}$2a$10$....
+### Step 1 - Users and roles [DONE]
+- Added optional `shop` reference to `AppUser` (`users.shop_id`, nullable).
+- ADMIN accounts leave `shop_id` null; SHOP accounts point to their shop.
+- `role` already accepts any string, so `SHOP` needs no schema change.
+- Files: `Models.java`.
 
-# Tokens
-app.token.prefix=gst_
-app.token.default-expiry-days=0   # 0 = never expires
+### Step 2 - Role-aware login and disabled-shop block [DONE]
+- `userDetailsService`: a SHOP account whose shop is inactive (or missing) throws `DisabledException`, so login fails.
+- Form login uses a success handler: ADMIN -> `/admin.html`, SHOP -> `/app.html`.
+- Token filter kept for now (removed in Step 6).
+- Files: `Security.java`.
 
-# Scan / AI
-app.ai.api-key=${AI_API_KEY}
-app.ai.model=your-vision-model
-app.ai.max-file-mb=5
-app.scan.default-daily-limit=50
+### Step 3 - Admin creates shop + shopkeeper account [DONE]
+- `POST /admin-api/shops` takes shop fields plus `username` and `password`.
+- In one transaction: saves the shop, then creates a SHOP user linked to it with a BCrypt password.
+- Validation: shop code and name required; GSTIN optional (blank = GST-free shop); username required and unique; password at least 6 characters. Any failure rolls back.
+- Files: `AdminController.java` (rewritten), `Repos.java`.
 
-# Uploads and PDF
-spring.servlet.multipart.max-file-size=5MB
-app.upload.dir=./uploads
-```
+### Step 4 - Enable/disable shop and reset password [DONE]
+- `PUT /admin-api/shops/{id}/active` with `{"active": true|false}`. Disabling blocks the shopkeeper's login (Step 2 check). Data is kept.
+- `PUT /admin-api/shops/{id}/password` with `{"password": "..."}`. Resets the shopkeeper's BCrypt hash; minimum 6 characters.
+- Added `UserRepository.findByShop(Shop)`.
+- Files: `AdminController.java`, `Repos.java`.
 
-Secrets (DB password, API key) come from environment variables in production.
+### Step 5 - Shop API uses session instead of token [DONE]
+- Change `ShopController`, `BillController`, `ReportController` to get the shop from the logged-in SHOP user (`Authentication` -> `AppUser` -> `Shop`) instead of `Security.ShopContext` set by the token filter.
+- Remove the `X-Shop-Token` requirement from these controllers.
+- Every query is filtered by that shop (tenant isolation).
+- Files: `ShopController.java`, `BillController.java`, `ReportController.java`, `Security.java` (helper to resolve current shop).
+- Compile.
 
-## 11. Build Phases
+### Step 6 - Remove tokens [DONE]
+- Delete `TokenFilter` and its bean/registration in `Security.java`.
+- Delete `TokenUtil`, `AccessToken` entity, `AccessTokenRepository`.
+- Remove token generation from `DataSeeder` and its `demo-links.txt` output.
+- Remove any remaining `X-Shop-Token` usage.
+- Files: `Security.java`, `Models.java`, `Repos.java`, `DataSeeder.java`.
+- Compile.
 
-| Phase | Work | Time |
-|---|---|---|
-| 1 | Project setup, PostgreSQL, entities, admin login, shop CRUD, token generation + TokenFilter | 3-4 days |
-| 2 | Shop config, dynamic form rendering, product master | 3-4 days |
-| 3 | Bill creation, GST calc (CGST/SGST/IGST), invoice numbering, PDF | 4-5 days |
-| 4 | Scan: upload, prompt builder, LLM call, validators, review screen | 4-5 days |
-| 5 | Reports, CSV export, scan limits, usage counters | 2-3 days |
-| 6 | Tests, Dockerfile, deploy, demo data for 2-3 sample shops | 2-3 days |
+### Step 7 - Update shop UI [DONE]
+- `app.js`: remove `#token=` handling and `localStorage` token; send requests with the session (same-origin cookie); on 401 redirect to `/admin-login.html`.
+- `app.html`: remove token instructions block; add a Logout button (POST `/admin-logout`).
+- Show "Logged in as <shop name>" from `/api/config`.
+- Test in browser: shopkeeper login lands on `/app.html`, products and bills load.
+- Files: `app.js`, `app.html`.
 
-Roughly 3 to 4 weeks part-time.
+### Step 8 - Remove scan feature [DONE]
+- Delete `ScanController.java`, `ScanService.java`, `ScanLimitExceededException.java`.
+- Remove purchase endpoints and scan UI from `app.js` / `app.html`.
+- Remove `ScanUsage` entity and `ScanUsageRepository`, and `scan_usage` usage.
+- Remove `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL` from `application.properties`, `.env`, `.env.example`, `docker-compose.yml`.
+- Remove scan fields from `Invoice` only if no code reads them (see step 9).
+- Compile.
 
-## 12. Security Checklist
+### Step 9 - Remove purchases from reports [DONE]
+- `ReportController`: GST summary and CSV export use only `type = SALE`.
+- Remove purchase totals and the purchases block from the summary response and UI.
+- Compile.
 
-- Tokens hashed in DB, shown once, revocable, optional expiry.
-- All queries scoped by `shop_id` from `ShopContext`, with a test that proves shop A cannot read shop B's data.
-- Upload checks: file type, size limit, random stored file names.
-- Rate limit by token (daily scan cap, basic request throttle).
-- Admin endpoints separate from shop endpoints and not reachable with a shop token.
-- HTTPS in production; do not log tokens or API keys.
+### Step 10 - Update config files and docs [DONE]
+- `application.properties`: confirm `app.admin.username` / `app.admin.password` only; no token or AI settings.
+- `docker-compose.yml`: remove `AI_*`; keep `DB_*` and `APP_ADMIN_*`.
+- `.env.example`: final variable list (section 6).
+- `README.md`: update quick start for the new login model.
+- Confirm `.gitignore` lists `.env` and `target/`.
 
-## 13. Testing
+### Step 11 - End-to-end test [PENDING]
+1. Admin creates shop A with a valid GSTIN and shop B without GSTIN.
+2. Shopkeeper A logs in, creates a bill: CGST/SGST or IGST lines shown.
+3. Shopkeeper B logs in, creates a bill: no tax lines, labelled "Bill of Supply".
+4. Shopkeeper A cannot see shop B's bills or products.
+5. Admin disables shop B; its login fails; an open session is rejected.
+6. Admin re-enables shop B; login works; old bills intact.
+7. Admin resets shop B's password; old fails, new works.
+8. PDF download works for shopkeeper (own bill) and admin (any bill).
+9. Monthly GST summary and CSV export work.
+10. No token or scan features remain.
 
-- Unit: GST calculations (intra/inter-state, rounding), GSTIN validator, invoice sequence.
-- Integration: token filter (valid, revoked, expired), tenant isolation, bill creation.
-- Scan: run 10 to 15 sample invoices, record field-level accuracy, and keep the number for your resume.
+### Progress log
+- Steps 1 to 10 completed and compiled.
+- Admin Create Shop form now includes Shopkeeper Username and Password fields.
+- Fixed admin page blank screen (form was nested inside the hidden list container; extra closing tag removed).
+- Removed unused files: `src/test/`, `target/`, `__pycache__/`, `PLACEHOLDERS.md`, `STATUS.md`, `STRUCTURE.txt`, `demo-links.txt`, `run-local.ps1`.
+- Next: Step 11 (End-to-end test).
 
-## 14. Demo Plan
+## 11. Testing Checklist
 
-1. Admin logs in, creates two shops with different config (a kirana store, and a pharmacy with batch/expiry fields).
-2. Generate tokens and open each shop link: the same app shows different fields.
-3. Create a bill in each shop and download the PDF.
-4. Upload a supplier invoice, show extracted data, a validation warning, then confirm.
-5. Show the monthly GST summary.
-6. Revoke a token live and show the access is cut off.
+- [ ] Admin login works and lands on the admin page.
+- [ ] Shopkeeper login works and lands on the shop page.
+- [ ] Wrong password is rejected.
+- [ ] Admin creates a shop with GSTIN; bill shows CGST/SGST or IGST.
+- [ ] Admin creates a shop without GSTIN; bill shows no tax and "Bill of Supply".
+- [ ] Shopkeeper A cannot see Shopkeeper B's bills or products (try by changing IDs in the URL).
+- [ ] Admin disables a shop; its login fails; an open session is rejected on next request.
+- [ ] Admin re-enables a shop; login works again; old bills are intact.
+- [ ] Admin resets a password; old password fails, new password works.
+- [ ] PDF downloads for own bills (shopkeeper) and any bill (admin).
+- [ ] Monthly GST summary and CSV export work.
+- [ ] No token links or scan features remain in the UI.
+- [ ] App starts with only the env variables from section 6.
 
-## 15. Resume Bullets (fill in your real numbers)
+## 12. Out of Scope (for now)
 
-- Built a multi-tenant GST billing and invoice-processing platform with Spring Boot and PostgreSQL, onboarding new shops through configuration only, with no code changes.
-- Designed a token-based access model (SHA-256 hashed, revocable, per-shop scoped) with tenant isolation enforced at the repository layer.
-- Implemented AI-based supplier invoice extraction with a validation layer (GSTIN checksum, tax reconciliation, duplicate detection), reaching X% field-level accuracy on N sample invoices.
-- Modeled dynamic per-shop fields using PostgreSQL JSONB and a config-driven UI.
+- Scan / AI invoice reading.
+- Multiple staff logins per shop.
+- Payment collection or billing of shops inside the app.
+- HTTPS, public domain, and hosting.
+- Email or SMS notifications.
+- Mobile-specific UI.
+- Deleting shops or hard-deleting bills.
 
-## 16. Later Ideas (not in v1)
+## 13. Open Items
 
-- Offline-friendly PWA for shop counters
-- WhatsApp bill sharing
-- GSTR-1 ready export format
-- Per-shop branding (logo, colors)
-- Audit log of edits
-- Move from `ddl-auto=update` to Flyway migrations
+- None currently. Add questions here as they come up during the build.

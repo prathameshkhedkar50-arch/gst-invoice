@@ -4,10 +4,15 @@ import jakarta.persistence.*;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.io.Serializable;
 import org.hibernate.type.SqlTypes;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.Formula;
 
 /**
  * JPA Entities for the GST Invoice Processor.
@@ -15,7 +20,8 @@ import org.hibernate.annotations.JdbcTypeCode;
  */
 public class Models {
 
-    @Entity
+    @Entity(name = "Shop")
+    @Table(name = "shops", uniqueConstraints = @UniqueConstraint(columnNames = "code"))
     public static class Shop {
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -25,7 +31,7 @@ public class Models {
         private String name;
 
         @JdbcTypeCode(SqlTypes.JSON)
-        private Object config; // JSONB column for shop configuration (includes GSTIN, address, etc.)
+        private Map<String, Object> config; // JSONB column for shop configuration (includes GSTIN, address, etc.)
 
         private boolean active = true;
 
@@ -36,49 +42,67 @@ public class Models {
         public void setCode(String code) { this.code = code; }
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }
-        public Object getConfig() { return config; }
-        public void setConfig(Object config) { this.config = config; }
+        public Map<String, Object> getConfig() { return config; }
+        public void setConfig(Map<String, Object> config) { this.config = config; }
+
+        public String getGstin() {
+            if (config != null) {
+                Object gstinObj = config.get("gstin");
+                return gstinObj != null ? gstinObj.toString() : null;
+            }
+            return null;
+        }
+
         public boolean isActive() { return active; }
         public void setActive(boolean active) { this.active = active; }
     }
 
-    @Entity
-    public static class AccessToken {
+    @Entity(name = "AppUser")
+    @Table(name = "users", uniqueConstraints = @UniqueConstraint(columnNames = "username"))
+    public static class AppUser {
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)
         private Long id;
 
-        private String tokenHash; // SHA-256 hash of the token
-        private String label;
-        private LocalDateTime expiresAt;
-        private boolean revoked = false;
-        private LocalDateTime lastUsedAt;
-        private LocalDateTime createdAt;
+        @Column(nullable = false)
+        private String username;
 
+        @Column(nullable = false)
+        private String passwordHash; // BCrypt, stored as {bcrypt}...
+
+        private String name;
+        private String mobile;
+
+        @Column(nullable = false)
+        private String role; // ADMIN or SHOP
+
+        private boolean active = true;
+
+        // Set for SHOP accounts; null for ADMIN accounts
         @ManyToOne
-        @JoinColumn(name = "shop_id", nullable = false)
+        @JoinColumn(name = "shop_id")
         private Shop shop;
 
-        // Getters and setters
         public Long getId() { return id; }
         public void setId(Long id) { this.id = id; }
-        public String getTokenHash() { return tokenHash; }
-        public void setTokenHash(String tokenHash) { this.tokenHash = tokenHash; }
-        public String getLabel() { return label; }
-        public void setLabel(String label) { this.label = label; }
-        public LocalDateTime getExpiresAt() { return expiresAt; }
-        public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }
-        public boolean isRevoked() { return revoked; }
-        public void setRevoked(boolean revoked) { this.revoked = revoked; }
-        public LocalDateTime getLastUsedAt() { return lastUsedAt; }
-        public void setLastUsedAt(LocalDateTime lastUsedAt) { this.lastUsedAt = lastUsedAt; }
-        public LocalDateTime getCreatedAt() { return createdAt; }
-        public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
+        public String getUsername() { return username; }
+        public void setUsername(String username) { this.username = username; }
+        public String getPasswordHash() { return passwordHash; }
+        public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+        public String getMobile() { return mobile; }
+        public void setMobile(String mobile) { this.mobile = mobile; }
+        public String getRole() { return role; }
+        public void setRole(String role) { this.role = role; }
+        public boolean isActive() { return active; }
+        public void setActive(boolean active) { this.active = active; }
         public Shop getShop() { return shop; }
         public void setShop(Shop shop) { this.shop = shop; }
     }
 
-    @Entity
+    @Entity(name = "Product")
+    @Table(name = "products")
     public static class Product {
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -92,7 +116,7 @@ public class Models {
         private BigDecimal gstRate = new BigDecimal("18"); // default 18%
 
         @JdbcTypeCode(SqlTypes.JSON)
-        private Object customFields; // JSONB column for custom fields
+        private Map<String, Object> customFields; // JSONB column for custom fields
 
         @ManyToOne
         @JoinColumn(name = "shop_id", nullable = false)
@@ -122,15 +146,16 @@ public class Models {
             this.gstRate = gstRate;
         }
 
-        public Object getCustomFields() { return customFields; }
-        public void setCustomFields(Object customFields) { this.customFields = customFields; }
+        public Map<String, Object> getCustomFields() { return customFields; }
+        public void setCustomFields(Map<String, Object> customFields) { this.customFields = customFields; }
         public Shop getShop() { return shop; }
         public void setShop(Shop shop) { this.shop = shop; }
         public boolean isActive() { return active; }
         public void setActive(boolean active) { this.active = active; }
     }
 
-    @Entity
+    @Entity(name = "Invoice")
+    @Table(name = "invoices")
     public static class Invoice {
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -145,7 +170,7 @@ public class Models {
         private String customerStateCode;
 
         @JdbcTypeCode(SqlTypes.JSON)
-        private Object customFields; // JSONB column for custom fields
+        private Map<String, Object> customFields; // JSONB column for custom fields
 
         @ManyToOne
         @JoinColumn(name = "shop_id", nullable = false)
@@ -156,6 +181,10 @@ public class Models {
         private BigDecimal igstAmount = BigDecimal.ZERO;
         private BigDecimal roundOffAmount = BigDecimal.ZERO;
         private BigDecimal totalAmount = BigDecimal.ZERO;
+        private String type; // SALE
+        private String status; // DRAFT|CONFIRMED
+        private String source; // MANUAL
+        private LocalDateTime createdAt;
 
         // Getters and setters
         public Long getId() { return id; }
@@ -169,13 +198,17 @@ public class Models {
         public String getCustomerName() { return customerName; }
         public void setCustomerName(String customerName) { this.customerName = customerName; }
         public String getCustomerGstin() { return customerGstin; }
+        /**
+         * For PURCHASE invoices, this field holds the supplier's GSTIN.
+         * For SALE invoices, this field holds the customer's GSTIN.
+         */
         public void setCustomerGstin(String customerGstin) { this.customerGstin = customerGstin; }
         public String getCustomerAddress() { return customerAddress; }
         public void setCustomerAddress(String customerAddress) { this.customerAddress = customerAddress; }
         public String getCustomerStateCode() { return customerStateCode; }
         public void setCustomerStateCode(String customerStateCode) { this.customerStateCode = customerStateCode; }
-        public Object getCustomFields() { return customFields; }
-        public void setCustomFields(Object customFields) { this.customFields = customFields; }
+        public Map<String, Object> getCustomFields() { return customFields; }
+        public void setCustomFields(Map<String, Object> customFields) { this.customFields = customFields; }
         public Shop getShop() { return shop; }
         public void setShop(Shop shop) { this.shop = shop; }
 
@@ -226,9 +259,43 @@ public class Models {
         public void setTotalAmount(BigDecimal totalAmount) {
             this.totalAmount = totalAmount;
         }
+
+        public String getType() {
+            return type;
+        }
+
+        public void setType(String type) {
+            this.type = type;
+        }
+
+        public String getStatus() {
+            return status;
+        }
+
+        public void setStatus(String status) {
+            this.status = status;
+        }
+
+        public String getSource() {
+            return source;
+        }
+
+        public void setSource(String source) {
+            this.source = source;
+        }
+
+
+        public LocalDateTime getCreatedAt() {
+            return createdAt;
+        }
+
+        public void setCreatedAt(LocalDateTime createdAt) {
+            this.createdAt = createdAt;
+        }
     }
 
-    @Entity
+    @Entity(name = "InvoiceItem")
+    @Table(name = "invoice_items")
     public static class InvoiceItem {
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -248,6 +315,10 @@ public class Models {
         @ManyToOne
         @JoinColumn(name = "invoice_id", nullable = false)
         private Invoice invoice;
+
+        @ManyToOne
+        @JoinColumn(name = "product_id")
+        private Product product;
 
         // Getters and setters
         public Long getId() { return id; }
@@ -280,10 +351,12 @@ public class Models {
 
         public Invoice getInvoice() { return invoice; }
         public void setInvoice(Invoice invoice) { this.invoice = invoice; }
+        public Product getProduct() { return product; }
+        public void setProduct(Product product) { this.product = product; }
     }
 
-    @Entity
-    @Table(uniqueConstraints = @UniqueConstraint(columnNames = {"shop_id", "financialYear"}))
+    @Entity(name = "InvoiceSeq")
+    @Table(name = "invoice_seq", uniqueConstraints = @UniqueConstraint(columnNames = {"shop_id", "financial_year"}))
     public static class InvoiceSeq {
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -291,6 +364,7 @@ public class Models {
 
         private String prefix;
         private Long currentValue;
+        @Column(name = "financial_year")
         private String financialYear;
 
         @ManyToOne
@@ -310,33 +384,4 @@ public class Models {
         public void setShop(Shop shop) { this.shop = shop; }
     }
 
-    @Entity
-    public static class ScanUsage {
-        @Id
-        @GeneratedValue(strategy = GenerationType.IDENTITY)
-        private Long id;
-
-        @ManyToOne
-        @JoinColumn(name = "shop_id", nullable = false)
-        private Shop shop;
-
-        private LocalDateTime scanDate;
-        private String fileName;
-        private String fileType;
-        private Long fileSize;
-
-        // Getters and setters
-        public Long getId() { return id; }
-        public void setId(Long id) { this.id = id; }
-        public Shop getShop() { return shop; }
-        public void setShop(Shop shop) { this.shop = shop; }
-        public LocalDateTime getScanDate() { return scanDate; }
-        public void setScanDate(LocalDateTime scanDate) { this.scanDate = scanDate; }
-        public String getFileName() { return fileName; }
-        public void setFileName(String fileName) { this.fileName = fileName; }
-        public String getFileType() { return fileType; }
-        public void setFileType(String fileType) { this.fileType = fileType; }
-        public Long getFileSize() { return fileSize; }
-        public void setFileSize(Long fileSize) { this.fileSize = fileSize; }
-    }
 }

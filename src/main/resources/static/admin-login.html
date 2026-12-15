@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GST Invoice Processor - Login</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="/style.css" rel="stylesheet">
+</head>
+<body class="login-page">
+    <div class="container d-flex justify-content-center">
+        <div class="card login-card">
+            <div class="card-header">
+                <h3>GST Invoice Processor</h3>
+                <small>Sign in to continue</small>
+            </div>
+            <div class="card-body p-4">
+                <div id="error-alert" class="alert alert-danger d-none" role="alert"></div>
+                <div id="info-alert" class="alert alert-info d-none" role="alert"></div>
+
+                <form method="post" action="/admin-login" id="login-form">
+                    <input type="hidden" name="_csrf" id="csrf-token"/>
+
+                    <div class="mb-3">
+                        <label for="username" class="form-label">Username</label>
+                        <input type="text" class="form-control" id="username" name="username" autocomplete="username" required autofocus>
+                    </div>
+
+                    <div class="mb-4">
+                        <label for="password" class="form-label">Password</label>
+                        <input type="password" class="form-control" id="password" name="password" autocomplete="current-password" required>
+                    </div>
+
+                    <div class="d-grid">
+                        <button type="submit" class="btn btn-primary btn-lg">Sign In</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function getCsrfToken() {
+            const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
+            return m ? decodeURIComponent(m[1]) : '';
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            const token = getCsrfToken();
+            if (token) document.getElementById('csrf-token').value = token;
+
+            const params = new URLSearchParams(window.location.search);
+            const error = params.get('error');
+            if (error === 'disabled') {
+                const box = document.getElementById('error-alert');
+                box.textContent = 'Shop is disabled. Contact your administrator.';
+                box.classList.remove('d-none');
+            } else if (error === 'invalid') {
+                const box = document.getElementById('error-alert');
+                box.textContent = 'Invalid username or password';
+                box.classList.remove('d-none');
+            } else if (params.has('logout')) {
+                const box = document.getElementById('info-alert');
+                box.textContent = 'You have been logged out';
+                box.classList.remove('d-none');
+            }
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+target/
+uploads/
+test-uploads/
+.idea/
+run-local.ps1
+demo-links.txt
+.env
+.env.local
+startup.log
+cp.txt
+maven.pid
+*.md

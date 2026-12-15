@@ -3,6 +3,9 @@ package com.yourname.gst;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -11,6 +14,8 @@ import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.stream.Collectors;
+import com.yourname.gst.PdfService;
+// Repositories are accessed via Repos class
 
 /**
  * Bill Controller for billing operations.
@@ -20,39 +25,40 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/bills")
 public class BillController {
 
-    @Autowired
-    private Security.ShopContext shopContext;
+    // Removed autowiring of ShopContext - using static methods instead
 
     @Autowired
     private GstService gstService;
+@Autowired
+private PdfService pdfService;
 
     @Autowired
-    private Repos.InvoiceRepository invoiceRepository;
+    private InvoiceRepository invoiceRepository;
 
-    // GSTIN pattern: 2 digits, 5 uppercase letters, 4 digits, 1 uppercase letter, 1 digit, 1 uppercase letter
-    private static final Pattern GSTIN_PATTERN = Pattern.compile("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9Z][A-Z]$");
+    @Autowired
+    private InvoiceItemRepository invoiceItemRepository;
 
     /**
      * Create a new bill (invoice).
      * Expects a JSON object with bill details and line items.
-     * The shop is identified by the X-Shop-Token header (validated by filter).
+     * The shop is taken from the logged-in shopkeeper session.
      * @param billData Map containing bill details and line items
      * @return Created invoice
      */
     @PostMapping
-    public ResponseEntity<Models.Invoice> createBill(@RequestHeader("X-Shop-Token") String token, @RequestBody Map<String, Object> billData) {
-        // Get the shop from the ShopContext (set by TokenFilter)
-        Models.Shop shop = shopContext.getShop();
+    public ResponseEntity<?> createBill(@RequestBody Map<String, Object> billData) {
+        // Get the shop from the logged-in shopkeeper session
+        Models.Shop shop = Security.ShopContext.getShop();
         if (shop == null) {
-            return ResponseEntity.status(401).build();
+            return ResponseEntity.status(401).body(Map.of("error", "Unauthorized"));
         }
 
-        // Validate customerGstin if present
+        // Validate customerGstin if present (format only, do not block on checksum for bills)
         Object customerGstinObj = billData.get("customerGstin");
         if (customerGstinObj != null) {
             String customerGstin = customerGstinObj.toString();
-            if (!GSTIN_PATTERN.matcher(customerGstin).matches()) {
-                return ResponseEntity.badRequest().build();
+            if (!GstService.isValidGstinFormat(customerGstin)) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Invalid GSTIN format"));
             }
         }
 
@@ -60,11 +66,11 @@ public class BillController {
         Object customObj = billData.get("custom");
         Map<String, Object> customFields = (customObj instanceof Map) ? (Map<String, Object>) customObj : null;
         if (!validateCustomFields(shop, customFields)) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid custom fields"));
         }
 
         // Create invoice from the provided data (which should contain customer details and line items)
-        Models.Invoice invoice = gstService.createInvoiceFromScan(shop, billData);
+        Models.Invoice invoice = gstService.createInvoice(shop, billData);
         return ResponseEntity.ok(invoice);
     }
 
@@ -75,13 +81,12 @@ public class BillController {
      * @return true if valid, false otherwise
      */
     private boolean validateCustomFields(Models.Shop shop, Map<String, Object> customFields) {
-        if (shop.getConfig() == null) {
+        Map<String, Object> configMap = shop.getConfig();
+        if (configMap == null) {
             // If no config, then no custom fields allowed
             return customFields == null || customFields.isEmpty();
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> configMap = (Map<String, Object>) shop.getConfig();
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> billFields = (List<Map<String, Object>>) configMap.get("billFields");
         if (billFields == null) {
@@ -163,13 +168,13 @@ public class BillController {
     }
 
     /**
-     * Get a bill by its ID.
+     * Get a bill by its ID with line items.
      * @param billId The ID of the bill to retrieve
      * @return The bill if found and belongs to the current shop
      */
     @GetMapping("/{id}")
-    public ResponseEntity<Models.Invoice> getBill(@PathVariable Long id) {
-        Models.Shop shop = shopContext.getShop();
+    public ResponseEntity<Map<String, Object>> getBill(@PathVariable Long id) {
+        Models.Shop shop = Security.ShopContext.getShop();
         if (shop == null) {
             return ResponseEntity.status(401).build();
         }
@@ -177,7 +182,50 @@ public class BillController {
         // Find the invoice by ID and check that it belongs to the current shop
         return invoiceRepository.findById(id)
                 .filter(invoice -> invoice.getShop().getId().equals(shop.getId()))
-                .map(ResponseEntity::ok)
+                .map(invoice -> {
+                    Map<String, Object> response = new HashMap<>();
+                    response.put("id", invoice.getId());
+                    response.put("invoiceNumber", invoice.getInvoiceNumber());
+                    response.put("invoiceDate", invoice.getInvoiceDate());
+                    response.put("dueDate", invoice.getDueDate());
+                    response.put("customerName", invoice.getCustomerName());
+                    response.put("customerGstin", invoice.getCustomerGstin());
+                    response.put("customerAddress", invoice.getCustomerAddress());
+                    response.put("customerStateCode", invoice.getCustomerStateCode());
+                    response.put("customFields", invoice.getCustomFields());
+                    response.put("type", invoice.getType());
+                    response.put("status", invoice.getStatus());
+                    response.put("source", invoice.getSource());
+                    response.put("taxableAmount", invoice.getTaxableAmount());
+                    response.put("cgstAmount", invoice.getCgstAmount());
+                    response.put("sgstAmount", invoice.getSgstAmount());
+                    response.put("igstAmount", invoice.getIgstAmount());
+                    response.put("roundOffAmount", invoice.getRoundOffAmount());
+                    response.put("totalAmount", invoice.getTotalAmount());
+                    response.put("createdAt", invoice.getCreatedAt());
+                    
+                    // Add line items
+                    List<Models.InvoiceItem> items = invoiceItemRepository.findByInvoice(invoice);
+                    List<Map<String, Object>> itemList = new ArrayList<>();
+                    for (Models.InvoiceItem item : items) {
+                        Map<String, Object> itemMap = new HashMap<>();
+                        itemMap.put("id", item.getId());
+                        itemMap.put("description", item.getDescription());
+                        itemMap.put("hsnCode", item.getHsnCode());
+                        itemMap.put("quantity", item.getQuantity());
+                        itemMap.put("rate", item.getRate());
+                        itemMap.put("discountPercent", item.getDiscountPercent());
+                        itemMap.put("gstRate", item.getGstRate());
+                        itemMap.put("amount", item.getAmount());
+                        itemMap.put("cgstAmount", item.getCgstAmount());
+                        itemMap.put("sgstAmount", item.getSgstAmount());
+                        itemMap.put("igstAmount", item.getIgstAmount());
+                        itemList.add(itemMap);
+                    }
+                    response.put("items", itemList);
+                    
+                    return ResponseEntity.ok(response);
+                })
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
@@ -188,7 +236,7 @@ public class BillController {
      */
     @GetMapping("/{id}/pdf")
     public ResponseEntity<byte[]> getBillPdf(@PathVariable Long id) {
-        Models.Shop shop = shopContext.getShop();
+        Models.Shop shop = Security.ShopContext.getShop();
         if (shop == null) {
             return ResponseEntity.status(401).build();
         }
@@ -201,9 +249,8 @@ public class BillController {
             return ResponseEntity.notFound().build();
         }
 
-        // Generate PDF using PdfService (to be implemented)
-        // For now, we'll return a placeholder
-        byte[] pdfBytes = "PDF not implemented yet".getBytes();
+        // Generate PDF using PdfService
+        byte[] pdfBytes = pdfService.generateInvoicePdf(invoice, shop);
         return ResponseEntity.ok()
                 .header("Content-Type", "application/pdf")
                 .body(pdfBytes);
@@ -216,14 +263,14 @@ public class BillController {
      * @param from Start date for filtering (inclusive, format: yyyy-MM-dd)
      * @param to End date for filtering (inclusive, format: yyyy-MM-dd)
      * @param search Search term for customer name or invoice number
-     * @return List of invoices
+     * @return List of invoices (without shop field)
      */
     @GetMapping
-    public ResponseEntity<List<Models.Invoice>> getBills(
+    public ResponseEntity<List<Map<String, Object>>> getBills(
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to,
             @RequestParam(required = false) String search) {
-        Models.Shop shop = shopContext.getShop();
+        Models.Shop shop = Security.ShopContext.getShop();
         if (shop == null) {
             return ResponseEntity.status(401).build();
         }
@@ -250,16 +297,16 @@ public class BillController {
         List<Models.Invoice> invoices;
         if (startDate != null && endDate != null) {
             // Get invoices within date range
-            invoices = invoiceRepository.findByShopAndInvoiceDateBetween(shop, startDate, endDate);
+            invoices = invoiceRepository.findByShopAndInvoiceDateBetweenAndTypeAndStatusAndSource(shop, startDate, endDate, "SALE", "CONFIRMED", "MANUAL");
         } else if (startDate != null) {
             // Get invoices from start date onwards
-            invoices = invoiceRepository.findByShopAndInvoiceDateAfter(shop, startDate);
+            invoices = invoiceRepository.findByShopAndInvoiceDateAfterAndTypeAndStatusAndSource(shop, startDate, "SALE", "CONFIRMED", "MANUAL");
         } else if (endDate != null) {
             // Get invoices up to end date
-            invoices = invoiceRepository.findByShopAndInvoiceDateBefore(shop, endDate);
+            invoices = invoiceRepository.findByShopAndInvoiceDateBeforeAndTypeAndStatusAndSource(shop, endDate, "SALE", "CONFIRMED", "MANUAL");
         } else {
             // Get all invoices for the shop
-            invoices = invoiceRepository.findByShop(shop);
+            invoices = invoiceRepository.findByShopAndTypeAndStatusAndSource(shop, "SALE", "CONFIRMED", "MANUAL");
         }
 
         // Apply search filter if provided
@@ -274,9 +321,35 @@ public class BillController {
                     .collect(Collectors.toList());
         }
 
-        // Sort by invoice date descending (newest first)
-        invoices.sort(Comparator.comparing(Models.Invoice::getInvoiceDate).reversed());
+        // Sort by invoice date descending (newest first), nulls last
+        invoices.sort(Comparator.comparing(Models.Invoice::getInvoiceDate, Comparator.nullsLast(Comparator.naturalOrder())).reversed());
 
-        return ResponseEntity.ok(invoices);
+        // Strip shop from responses
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Models.Invoice inv : invoices) {
+            Map<String, Object> map = new HashMap<>();
+            map.put("id", inv.getId());
+            map.put("invoiceNumber", inv.getInvoiceNumber());
+            map.put("invoiceDate", inv.getInvoiceDate());
+            map.put("dueDate", inv.getDueDate());
+            map.put("customerName", inv.getCustomerName());
+            map.put("customerGstin", inv.getCustomerGstin());
+            map.put("customerAddress", inv.getCustomerAddress());
+            map.put("customerStateCode", inv.getCustomerStateCode());
+            map.put("customFields", inv.getCustomFields());
+            map.put("type", inv.getType());
+            map.put("status", inv.getStatus());
+            map.put("source", inv.getSource());
+            map.put("taxableAmount", inv.getTaxableAmount());
+            map.put("cgstAmount", inv.getCgstAmount());
+            map.put("sgstAmount", inv.getSgstAmount());
+            map.put("igstAmount", inv.getIgstAmount());
+            map.put("roundOffAmount", inv.getRoundOffAmount());
+            map.put("totalAmount", inv.getTotalAmount());
+            map.put("createdAt", inv.getCreatedAt());
+            result.add(map);
+        }
+
+        return ResponseEntity.ok(result);
     }
 }

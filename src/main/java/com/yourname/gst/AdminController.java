@@ -1,144 +1,186 @@
 package com.yourname.gst;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import java.security.SecureRandom;
+import org.springframework.web.server.ResponseStatusException;
 import java.time.LocalDateTime;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Admin Controller for shop and token management.
- * Implements endpoints from section 8 of plan.md.
+ * Admin controller: shop management and shopkeeper accounts.
  */
 @RestController
 @RequestMapping("/admin-api")
 @PreAuthorize("hasRole('ADMIN')")
 public class AdminController {
 
-    @Autowired
-    private Repos.ShopRepository shopRepository;
+    private static final Pattern GSTIN_PATTERN = Pattern.compile("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$");
 
     @Autowired
-    private Repos.AccessTokenRepository tokenRepository;
+    private ShopRepository shopRepository;
+
+    @Autowired
+    private InvoiceRepository invoiceRepository;
+
+    @Autowired
+    private UserRepository userRepository;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
 
-    // Shop management endpoints
+    /**
+     * Request body for creating a shop together with its shopkeeper login.
+     */
+    public static class CreateShopRequest {
+        public String code;
+        public String name;
+        public Map<String, Object> config;
+        public boolean active = true;
+        public String username;
+        public String password;
+    }
+
     @PostMapping("/shops")
-    public ResponseEntity<Models.Shop> createShop(@RequestBody Models.Shop shop) {
-        // Validate shop data, set defaults, save to repository
+    @Transactional
+    public ResponseEntity<Models.Shop> createShop(@RequestBody CreateShopRequest req) {
+        Models.Shop shop = new Models.Shop();
+        shop.setCode(req.code);
+        shop.setName(req.name);
+        shop.setConfig(req.config);
+        shop.setActive(req.active);
+
+        validateShop(shop, null);
+
+        // Shopkeeper login is required
+        if (req.username == null || req.username.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Shopkeeper username is required");
+        }
+        if (req.password == null || req.password.length() < 6) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 6 characters");
+        }
+        if (userRepository.findByUsername(req.username.trim()).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Username already exists");
+        }
+
         Models.Shop savedShop = shopRepository.save(shop);
+
+        Models.AppUser shopUser = new Models.AppUser();
+        shopUser.setUsername(req.username.trim());
+        shopUser.setPasswordHash(passwordEncoder.encode(req.password));
+        shopUser.setName(savedShop.getName());
+        shopUser.setRole("SHOP");
+        shopUser.setActive(true);
+        shopUser.setShop(savedShop);
+        userRepository.save(shopUser);
+
         return ResponseEntity.ok(savedShop);
     }
 
     @PutMapping("/shops/{id}")
     public ResponseEntity<Models.Shop> updateShop(@PathVariable Long id, @RequestBody Models.Shop shopDetails) {
-        // Find shop by id, update fields, save
         Models.Shop shop = shopRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Shop not found"));
-        // Update fields from shopDetails
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shop not found"));
+
+        validateShop(shopDetails, id);
+
         shop.setCode(shopDetails.getCode());
         shop.setName(shopDetails.getName());
         shop.setConfig(shopDetails.getConfig());
         shop.setActive(shopDetails.isActive());
 
-        Models.Shop updatedShop = shopRepository.save(shop);
-        return ResponseEntity.ok(updatedShop);
+        return ResponseEntity.ok(shopRepository.save(shop));
+    }
+
+    private void validateShop(Models.Shop shop, Long excludeId) {
+        String code = shop.getCode();
+        if (code == null || code.trim().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Shop code is required");
+        }
+
+        String name = shop.getName();
+        if (name == null || name.trim().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Shop name is required");
+        }
+
+        Optional<Models.Shop> existing = shopRepository.findByCode(code.trim());
+        if (existing.isPresent() && !Objects.equals(existing.get().getId(), excludeId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Shop code already exists");
+        }
+
+        if (shop.getConfig() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "config is required and must be a Map");
+        }
+
+        String gstin = shop.getGstin();
+        if (gstin != null && !gstin.isBlank() && !GSTIN_PATTERN.matcher(gstin).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid GSTIN format");
+        }
+    }
+
+    /**
+     * Enable or disable a shop. A disabled shop's shopkeeper cannot log in.
+     * Data is kept; re-enabling restores access.
+     */
+    @PutMapping("/shops/{id}/active")
+    public ResponseEntity<Models.Shop> setShopActive(@PathVariable Long id, @RequestBody Map<String, Boolean> body) {
+        Boolean active = body.get("active");
+        if (active == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "active (true/false) is required");
+        }
+        Models.Shop shop = shopRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shop not found"));
+        shop.setActive(active);
+        return ResponseEntity.ok(shopRepository.save(shop));
+    }
+
+    /**
+     * Reset the shopkeeper password for a shop. The old password stops working.
+     */
+    @PutMapping("/shops/{id}/password")
+    public ResponseEntity<Map<String, String>> resetShopPassword(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        String password = body.get("password");
+        if (password == null || password.length() < 6) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 6 characters");
+        }
+        Models.AppUser shopUser = userRepository.findByShop(
+                shopRepository.findById(id)
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shop not found")))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No shopkeeper account for this shop"));
+        shopUser.setPasswordHash(passwordEncoder.encode(password));
+        userRepository.save(shopUser);
+        return ResponseEntity.ok(Map.of("status", "password reset"));
     }
 
     @GetMapping("/shops")
     public ResponseEntity<List<Models.Shop>> listShops() {
-        // Return all shops
+        return ResponseEntity.ok(shopRepository.findAll());
+    }
+
+    @GetMapping("/shops/usage")
+    public ResponseEntity<List<Map<String, Object>>> getAllShopsUsage() {
         List<Models.Shop> shops = shopRepository.findAll();
-        return ResponseEntity.ok(shops);
-    }
+        List<Map<String, Object>> result = shops.stream().map(shop -> {
+            Map<String, Object> usage = new HashMap<>();
+            usage.put("shopId", shop.getId());
+            usage.put("shopName", shop.getName());
+            usage.put("shopCode", shop.getCode());
 
-    @PostMapping("/shops/{id}/tokens")
-    public ResponseEntity<String> generateToken(@PathVariable Long id) {
-        // 1. Find shop by id
-        // 2. Generate random token: "gst_" + 32 random chars via SecureRandom
-        // 3. Hash token with SHA-256
-        // 4. Save AccessToken with hash, expiry (24 hours), shop reference
-        // 5. Return plain token ONLY ONCE (never store plain token)
+            long billsCount = invoiceRepository.findByShopAndTypeAndStatusAndSource(shop, "SALE", "CONFIRMED", "MANUAL").size();
+            usage.put("billsCreated", billsCount);
 
-        Models.Shop shop = shopRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Shop not found"));
-
-        // Generate token: "gst_" + 32 random chars
-        SecureRandom random = new SecureRandom();
-        byte[] randomBytes = new byte[32];
-        random.nextBytes(randomBytes);
-        String randomPart = Base64.getEncoder().encodeToString(randomBytes);
-        String token = "gst_" + randomPart;
-
-        // Hash the token for storage
-        String tokenHash = hashToken(token);
-
-        // Create and save access token
-        Models.AccessToken accessToken = new Models.AccessToken();
-        accessToken.setTokenHash(tokenHash);
-        accessToken.setLabel("Generated token"); // Default label
-        accessToken.setExpiresAt(LocalDateTime.now().plusHours(24)); // 24 hour expiry
-        accessToken.setRevoked(false);
-        accessToken.setLastUsedAt(null); // Not used yet
-        accessToken.setCreatedAt(LocalDateTime.now());
-        accessToken.setShop(shop);
-
-        tokenRepository.save(accessToken);
-
-        // Return plain token only once
-        return ResponseEntity.ok(token);
-    }
-
-    // NEW: Get tokens for a shop (without exposing hash or plain token)
-    @GetMapping("/shops/{id}/tokens")
-    public ResponseEntity<List<Map<String, Object>>> getShopTokens(@PathVariable Long id) {
-        // Verify the shop exists
-        Models.Shop shop = shopRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Shop not found"));
-        // Get tokens for the shop
-        List<Models.AccessToken> tokens = tokenRepository.findByShop(shop);
-        // Convert to list of maps with only the allowed fields
-        List<Map<String, Object>> result = tokens.stream().map(token -> {
-            Map<String, Object> tokenMap = new HashMap<>();
-            tokenMap.put("id", token.getId());
-            tokenMap.put("label", token.getLabel());
-            tokenMap.put("expires_at", token.getExpiresAt());
-            tokenMap.put("revoked", token.isRevoked());
-            tokenMap.put("last_used_at", token.getLastUsedAt());
-            return tokenMap;
+            return usage;
         }).collect(Collectors.toList());
         return ResponseEntity.ok(result);
-    }
-
-    @DeleteMapping("/tokens/{id}")
-    public ResponseEntity<Void> revokeToken(@PathVariable Long id) {
-        // Find token by id and mark as revoked
-        Models.AccessToken token = tokenRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Token not found"));
-
-        token.setRevoked(true);
-        tokenRepository.save(token);
-
-        return ResponseEntity.noContent().build();
-    }
-
-    // Helper method to hash tokens
-    private String hashToken(String token) {
-        try {
-            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] hashBytes = digest.digest(token.getBytes());
-            return Base64.getEncoder().encodeToString(hashBytes);
-        } catch (Exception e) {
-            throw new RuntimeException("Token hashing failed", e);
-        }
     }
 }

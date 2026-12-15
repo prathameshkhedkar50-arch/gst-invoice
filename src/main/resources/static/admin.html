@@ -5,133 +5,126 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GST Invoice Processor - Admin</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="/style.css" rel="stylesheet">
 </head>
 <body>
-    <div class="container mt-5">
-        <h1>GST Invoice Processor - Admin Panel</h1>
-
-        <!-- Alerts -->
-        <div id="alert-container"></div>
-
-        <!-- Admin Login Redirect (handled by Spring Security) -->
-        <div id="login-info">
-            <p>Please log in via the admin login page to access admin functionality.</p>
-            <p><a href="/admin/login" class="btn btn-primary">Go to Admin Login</a></p>
-        </div>
-
-        <!-- Shops Management -->
-        <div id="shops-management" style="display: none;">
-            <div class="d-flex justify-content-between align-items-center mb-4">
-                <h2>Shops Management</h2>
-                <button id="btn-create-shop" class="btn btn-success">Create New Shop</button>
-            </div>
-
-            <!-- Shops Table -->
-            <div class="table-responsive mb-4">
-                <table class="table table-striped table-bordered" id="shops-table">
-                    <thead class="table-dark">
-                        <tr>
-                            <th>ID</th>
-                            <th>Code (Short ID)</th>
-                            <th>Name</th>
-                            <th>Active</th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <!-- Shop rows will be inserted here via JavaScript -->
-                    </tbody>
-                </table>
-            </div>
-
-            <!-- Create/Edit Shop Form -->
-            <div id="shop-form-container" style="display: none;">
-                <h3 id="shop-form-title">Create Shop</h3>
-                <form id="shop-form">
-                    <div class="row">
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label for="shop-code" class="form-label">Shop Code (Short ID)</label>
-                                <input type="text" class="form-control" id="shop-code" placeholder="Enter short identifier (e.g., sharma01)" required>
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="mb-3">
-                                <label for="shop-name" class="form-label">Shop Name</label>
-                                <input type="text" class="form-control" id="shop-name" placeholder="Enter shop name" required>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="mb-3">
-                        <label for="shop-config" class="form-label">Configuration (JSON)</label>
-                        <textarea class="form-control" id="shop-config" rows="6" placeholder='Enter shop configuration as JSON'></textarea>
-                    </div>
-                    <div class="mb-3 form-check">
-                        <input type="checkbox" class="form-check-input" id="shop-active">
-                        <label class="form-check-label" for="shop-active">Active</label>
-                    </div>
-                    <div class="d-flex justify-content-between">
-                        <button type="submit" class="btn btn-primary" id="shop-form-submit">Save Shop</button>
-                        <button type="button" class="btn btn-secondary" id="btn-cancel-shop">Cancel</button>
-                        <input type="hidden" id="shop-id">
-                    </div>
-                </form>
-            </div>
-
-            <!-- Tokens Management -->
-            <div id="tokens-management" style="display: none;">
-                <h3>Tokens for Shop: <span id="tokens-shop-name"></span></h3>
-                <div class="mb-3">
-                    <button id="btn-generate-token" class="btn btn-warning">Generate New Token</button>
-                    <button id="btn-back-to-shops" class="btn btn-outline-secondary">Back to Shops</button>
-                </div>
-
-                <!-- Tokens Table -->
-                <div class="table-responsive">
-                    <table class="table table-striped table-bordered" id="tokens-table">
-                        <thead class="table-dark">
-                            <tr>
-                                <th>ID</th>
-                                <th>Token (Preview)</th>
-                                <th>Expires At</th>
-                                <th>Revoked</th>
-                                <th>Last Used At</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <!-- Token rows will be inserted here via JavaScript -->
-                        </tbody>
-                    </table>
-                </div>
+    <header class="topbar">
+        <div class="container d-flex align-items-center justify-content-between">
+            <span class="topbar-brand">GST Invoice Processor <span class="text-muted fw-normal small">Admin</span></span>
+            <div class="dropdown user-menu">
+                <button class="btn btn-ghost dropdown-toggle d-flex align-items-center gap-2" id="adminUserDropdown" data-bs-toggle="dropdown" aria-expanded="false">
+                    <span class="user-avatar">A</span>
+                    <span class="user-name d-none d-md-inline">Administrator</span>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="adminUserDropdown">
+                    <li><span class="dropdown-item-text px-3 py-2 small text-muted">Admin Panel</span></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <form action="/admin-logout" method="post" id="logout-form">
+                            <input type="hidden" name="_csrf" id="logout-csrf-token"/>
+                            <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">
+                                <i class="bi bi-box-arrow-right"></i> Logout
+                            </button>
+                        </form>
+                    </li>
+                </ul>
             </div>
         </div>
-    </div>
+    </header>
 
-    <!-- Token Modal -->
-    <div class="modal fade" id="tokenModal" tabindex="-1" aria-labelledby="tokenModalLabel" aria-hidden="true">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="tokenModalLabel">Generated Token</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+    <main class="main-content">
+        <div class="container">
+            <div id="alert-container"></div>
+
+            <div id="login-info" style="display: none;">
+                <div class="content-card">
+                    <div class="card-body text-center py-4">
+                        <p class="mb-3">Your session has ended.</p>
+                        <a href="/admin-login.html" class="btn btn-primary">Sign in again</a>
+                    </div>
                 </div>
-                <div class="modal-body">
-                    <div class="alert alert-info">
-                        <strong>Important:</strong> This token will only be shown once. Make sure to copy it now.
+            </div>
+
+            <div id="shops-management" style="display: none;">
+                <div class="content-card">
+                    <div class="content-header">
+                        <h1 class="content-title">Shops</h1>
+                        <button class="btn btn-primary" id="btn-create-shop"><i class="bi bi-plus-lg me-1"></i>Create New Shop</button>
                     </div>
-                    <div class="input-group mb-3">
-                        <input type="text" class="form-control" id="token-value" readonly>
-                        <button class="btn btn-outline-secondary" type="button" id="btn-copy-token">Copy</button>
+                    <div class="table-wrapper">
+                        <table class="table data-table mb-0" id="shops-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">ID</th>
+                                    <th scope="col">Code</th>
+                                    <th scope="col">Name</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col">Bills</th>
+                                    <th scope="col" class="text-end">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label">Shop Link:</label>
-                        <input type="text" class="form-control" id="shop-link" readonly>
+                    <div class="empty-state d-none" id="shops-empty">
+                        <i class="bi bi-shop"></i>
+                        <h3>No shops yet</h3>
+                        <p>Create your first shop to get started.</p>
+                        <button class="btn btn-primary" id="btn-create-shop-empty"><i class="bi bi-plus-lg me-1"></i>Create New Shop</button>
                     </div>
-                    <small class="text-muted">Use this link to access the shop interface: <code>https://your-domain.com/app.html#token=XXXX</code></small>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+
+        <div id="shop-form-container" style="display: none;">
+            <div class="content-card" style="max-width: 820px; margin: 0 auto;">
+                <div class="content-header">
+                    <h1 class="content-title" id="shop-form-title">Create Shop</h1>
+                </div>
+                <div class="card-body">
+                    <form id="shop-form">
+                        <h5 class="text-muted mb-3">Shop details</h5>
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="shop-code" class="form-label">Shop code (short ID)</label>
+                                <input type="text" class="form-control" id="shop-code" placeholder="e.g. sharma01" required>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="shop-name" class="form-label">Shop name</label>
+                                <input type="text" class="form-control" id="shop-name" placeholder="e.g. Sharma Kirana" required>
+                            </div>
+                        </div>
+
+                        <div id="login-fields">
+                            <h5 class="text-muted mt-2 mb-3">Shopkeeper login</h5>
+                            <div class="row">
+                                <div class="col-md-6 mb-3">
+                                    <label for="shop-username" class="form-label">Username</label>
+                                    <input type="text" class="form-control" id="shop-username" autocomplete="off" placeholder="e.g. sharma">
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <label for="shop-password" class="form-label">Password (min 6 characters)</label>
+                                    <input type="password" class="form-control" id="shop-password" autocomplete="new-password">
+                                </div>
+                            </div>
+                        </div>
+
+                        <h5 class="text-muted mt-2 mb-3">Configuration (JSON)</h5>
+                        <div class="mb-3">
+                            <textarea class="form-control font-monospace" id="shop-config" rows="8"></textarea>
+                            <div class="form-text">Set <code>gstin</code> to a valid 15-character GSTIN for a GST shop, or leave it empty for a shop without GST.</div>
+                        </div>
+
+                        <div class="form-check mb-4">
+                            <input type="checkbox" class="form-check-input" id="shop-active">
+                            <label class="form-check-label" for="shop-active">Active</label>
+                        </div>
+
+                        <div class="d-flex gap-2">
+                            <button type="submit" class="btn btn-primary" id="shop-form-submit"><i class="bi bi-check2 me-1"></i>Save Shop</button>
+                            <button type="button" class="btn btn-ghost" id="btn-cancel-shop">Cancel</button>
+                        </div>
+                    </form>
                 </div>
             </div>
         </div>
@@ -139,181 +132,150 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        // API base URL
         const API_BASE = '';
         let currentShopId = null;
-        let currentShopName = '';
 
-        // DOM Elements
+        function esc(value) {
+            return String(value === null || value === undefined ? '' : value)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
         const alertContainer = document.getElementById('alert-container');
         const loginInfo = document.getElementById('login-info');
         const shopsManagement = document.getElementById('shops-management');
         const shopFormContainer = document.getElementById('shop-form-container');
-        const tokensManagement = document.getElementById('tokens-management');
         const shopsTableBody = document.querySelector('#shops-table tbody');
-        const tokensTableBody = document.querySelector('#tokens-table tbody');
         const shopForm = document.getElementById('shop-form');
         const shopFormTitle = document.getElementById('shop-form-title');
-        const shopFormSubmit = document.getElementById('shop-form-submit');
-        const btnCancelShop = document.getElementById('btn-cancel-shop');
-        const btnCreateShop = document.getElementById('btn-create-shop');
-        const btnGenerateToken = document.getElementById('btn-generate-token');
-        const btnBackToShops = document.getElementById('btn-back-to-shops');
-        const tokensShopName = document.getElementById('tokens-shop-name');
-        const tokenValueInput = document.getElementById('token-value');
-        const shopLinkInput = document.getElementById('shop-link');
-        const btnCopyToken = document.getElementById('btn-copy-token');
+        const loginFields = document.getElementById('login-fields');
+        const shopsEmpty = document.getElementById('shops-empty');
 
-        // Helper function to get CSRF token from cookie
         function getCsrfToken() {
-            const name = "XSRF-TOKEN=";
-            const decodedCookie = decodeURIComponent(document.cookie);
-            const cookieArray = decodedCookie.split(';');
-            for(let i = 0; i < cookieArray.length; i++) {
-                let cookie = cookieArray[i];
-                while (cookie.charAt(0) == ' ') {
-                    cookie = cookie.substring(1);
-                }
-                if (cookie.indexOf(name) == 0) {
-                    return cookie.substring(name.length, cookie.length);
-                }
-            }
-            return "";
+            const m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/);
+            return m ? decodeURIComponent(m[1]) : '';
         }
 
-        // Initialize the admin panel
-        function init() {
-            // Check if user is logged in by trying to fetch shops
-            fetchShops();
-
-            // Event listeners
-            btnCreateShop.addEventListener('click', () => showShopForm('create'));
-            btnCancelShop.addEventListener('click', () => hideShopForm());
-            shopForm.addEventListener('submit', handleShopFormSubmit);
-            btnGenerateToken.addEventListener('click', generateToken);
-            btnBackToShops.addEventListener('click', backToShops);
-            btnCopyToken.addEventListener('click', copyToken);
-        }
-
-        // Show alert message
         function showAlert(message, type = 'info') {
             alertContainer.innerHTML = `
                 <div class="alert alert-${type} alert-dismissible fade show" role="alert">
-                    ${message}
+                    ${esc(message)}
                     <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                </div>
-            `;
-
-            // Auto-dismiss after 5 seconds
-            setTimeout(() => {
-                const alerts = alertContainer.querySelectorAll('.alert');
-                alerts.forEach(alert => alert.remove());
-            }, 5000);
+                </div>`;
+            setTimeout(() => alertContainer.querySelectorAll('.alert').forEach(a => a.remove()), 5000);
         }
 
-        // Fetch shops from API
+        function init() {
+            document.getElementById('logout-csrf-token').value = getCsrfToken();
+            document.getElementById('btn-create-shop').addEventListener('click', () => showShopForm('create'));
+            document.getElementById('btn-create-shop-empty').addEventListener('click', () => showShopForm('create'));
+            document.getElementById('btn-cancel-shop').addEventListener('click', hideShopForm);
+            shopForm.addEventListener('submit', handleShopFormSubmit);
+            fetchShops();
+        }
+
         function fetchShops() {
-            fetch(`${API_BASE}/admin-api/shops`, {
-                headers: {
-                    'X-XSRF-TOKEN': getCsrfToken()
-                }
-            })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
-                }
-                return response.json();
-            })
-            .then(shops => {
+            const shopsReq = fetch(`${API_BASE}/admin-api/shops`, { credentials: 'same-origin' }).then(r => {
+                if (r.status === 401) { window.location.href = '/admin-login.html'; throw new Error('Unauthorized'); }
+                if (!r.ok) throw new Error('Shops request failed: HTTP ' + r.status);
+                return r.json();
+            });
+            const usageReq = fetch(`${API_BASE}/admin-api/shops/usage`, { credentials: 'same-origin' })
+                .then(r => (r.ok ? r.json() : []))
+                .catch(() => []);
+
+            Promise.all([shopsReq, usageReq])
+            .then(([shops, usageData]) => {
+                const usageMap = {};
+                (Array.isArray(usageData) ? usageData : []).forEach(u => usageMap[u.shopId] = u);
+                shops.forEach(shop => shop.usage = usageMap[shop.id] || {});
                 renderShopsTable(shops);
                 loginInfo.style.display = 'none';
                 shopsManagement.style.display = 'block';
             })
             .catch(error => {
                 console.error('Error fetching shops:', error);
-                showAlert('Failed to load shops. Please make sure you are logged in.', 'danger');
-                loginInfo.style.display = 'block';
-                shopsManagement.style.display = 'none';
+                if (error.message !== 'Unauthorized') {
+                    showAlert(error.message || 'Failed to load shops.', 'danger');
+                    loginInfo.style.display = 'block';
+                    shopsManagement.style.display = 'none';
+                }
             });
         }
 
-        // Render shops table
         function renderShopsTable(shops) {
             shopsTableBody.innerHTML = '';
-
             if (shops.length === 0) {
-                shopsTableBody.innerHTML = '<tr><td colspan="5" class="text-center">No shops found</td></tr>';
+                if (shopsEmpty) shopsEmpty.classList.remove('d-none');
                 return;
             }
-
+            if (shopsEmpty) shopsEmpty.classList.add('d-none');
             shops.forEach(shop => {
+                const usage = shop.usage || {};
+                const status = shop.active
+                    ? '<span class="badge bg-success">Active</span>'
+                    : '<span class="badge bg-secondary">Disabled</span>';
+                const toggleLabel = shop.active ? 'Disable' : 'Enable';
+                const toggleClass = shop.active ? 'btn-icon btn-outline-danger' : 'btn-icon btn-outline-success';
+                const toggleIcon = shop.active ? 'bi bi-pause-circle' : 'bi bi-play-circle';
                 const row = document.createElement('tr');
                 row.innerHTML = `
-                    <td>${shop.id}</td>
-                    <td>${shop.code || '-'}</td>
-                    <td>${shop.name || '-'}</td>
-                    <td>${shop.active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'}</td>
-                    <td>
-                        <div class="btn-group" role="group">
-                            <button class="btn btn-sm btn-outline-primary btn-edit-shop" data-id="${shop.id}" data-name="${shop.name}" data-code="${shop.code}" data-config='${JSON.stringify(shop.config)}' data-active="${shop.active}">Edit</button>
-                            <button class="btn btn-sm btn-outline-danger btn-view-tokens" data-id="${shop.id}" data-name="${shop.name}">Tokens</button>
-                        </div>
-                    </td>
-                `;
+                    <td>${esc(shop.id)}</td>
+                    <td><code>${esc(shop.code || '-')}</code></td>
+                    <td>${esc(shop.name || '-')}</td>
+                    <td>${status}</td>
+                    <td>${esc(usage.billsCreated || 0)}</td>
+                    <td class="text-end">
+                        <button class="btn btn-icon btn-outline-primary me-1 btn-edit-shop"
+                            data-id="${esc(shop.id)}" data-name="${esc(shop.name)}" data-code="${esc(shop.code)}"
+                            data-config='${esc(JSON.stringify(shop.config || {}))}' data-active="${esc(shop.active)}" title="Edit"><i class="bi bi-pencil"></i></button>
+                        <button class="btn ${toggleClass} btn-toggle-shop me-1"
+                            data-id="${esc(shop.id)}" data-active="${esc(shop.active)}" title="${toggleLabel}"><i class="${toggleIcon}"></i></button>
+                        <button class="btn btn-icon btn-outline-secondary btn-reset-password" data-id="${esc(shop.id)}" title="Reset password"><i class="bi bi-key"></i></button>
+                    </td>`;
                 shopsTableBody.appendChild(row);
             });
 
-            // Add event listeners to buttons
             document.querySelectorAll('.btn-edit-shop').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const id = btn.getAttribute('data-id');
-                    const name = btn.getAttribute('data-name');
-                    const code = btn.getAttribute('data-code');
-                    const config = JSON.parse(btn.getAttribute('data-config'));
-                    const active = btn.getAttribute('data-active') === 'true';
-                    showShopForm('edit', { id, name, code, config, active });
-                });
+                btn.addEventListener('click', () => showShopForm('edit', {
+                    id: btn.getAttribute('data-id'),
+                    name: btn.getAttribute('data-name'),
+                    code: btn.getAttribute('data-code'),
+                    config: JSON.parse(btn.getAttribute('data-config')),
+                    active: btn.getAttribute('data-active') === 'true'
+                }));
             });
-
-            document.querySelectorAll('.btn-view-tokens').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const shopId = btn.getAttribute('data-id');
-                    const shopName = btn.getAttribute('data-name');
-                    fetchShopTokens(shopId, shopName);
-                });
+            document.querySelectorAll('.btn-toggle-shop').forEach(btn => {
+                btn.addEventListener('click', () => toggleShop(btn.getAttribute('data-id'), btn.getAttribute('data-active') === 'true'));
+            });
+            document.querySelectorAll('.btn-reset-password').forEach(btn => {
+                btn.addEventListener('click', () => resetPassword(btn.getAttribute('data-id')));
             });
         }
 
-        // Show shop form (create or edit)
+        function sampleConfig() {
+            return {
+                shopName: 'Sample Shop',
+                gstin: '',
+                stateCode: '27',
+                address: 'Sample Address, City',
+                phone: '9876543210',
+                invoicePrefix: 'SMP',
+                financialYearStart: '04',
+                defaultGstRate: 18,
+                billFields: [],
+                productFields: []
+            };
+        }
+
         function showShopForm(mode, shopData = null) {
             currentShopId = null;
-
+            loginFields.style.display = (mode === 'create') ? 'block' : 'none';
             if (mode === 'create') {
                 shopFormTitle.textContent = 'Create Shop';
                 shopForm.reset();
                 document.getElementById('shop-active').checked = true;
-                // Set sample config
-                const sampleConfig = {
-                    "shopName": "Sample Shop",
-                    "gstin": "27ABCDE1234F1Z5",
-                    "stateCode": "27",
-                    "address": "Sample Address, City",
-                    "phone": "9876543210",
-                    "invoicePrefix": "SMP",
-                    "financialYearStart": "04",
-                    "defaultGstRate": 18,
-                    "billFields": [
-                        { "key": "vehicleNo", "label": "Vehicle No", "type": "text", "required": false },
-                        { "key": "paymentMode", "label": "Payment Mode", "type": "select", "options": ["Cash", "UPI", "Card"] }
-                    ],
-                    "productFields": [
-                        { "key": "batchNo", "label": "Batch No", "type": "text" },
-                        { "key": "expiry", "label": "Expiry", "type": "date" }
-                    ],
-                    "scanFields": ["supplierName", "supplierGstin", "invoiceNo", "invoiceDate", "taxableAmount", "cgst", "sgst", "igst", "total"],
-                    "limits": { "scansPerDay": 50 }
-                };
-                document.getElementById('shop-config').value = JSON.stringify(sampleConfig, null, 2);
+                document.getElementById('shop-config').value = JSON.stringify(sampleConfig(), null, 2);
             } else if (mode === 'edit' && shopData) {
                 shopFormTitle.textContent = `Edit Shop: ${shopData.name}`;
                 currentShopId = shopData.id;
@@ -322,29 +284,30 @@
                 document.getElementById('shop-config').value = JSON.stringify(shopData.config, null, 2);
                 document.getElementById('shop-active').checked = shopData.active;
             }
-
             shopFormContainer.style.display = 'block';
             shopsManagement.style.display = 'none';
         }
 
-        // Hide shop form
         function hideShopForm() {
             shopFormContainer.style.display = 'none';
             shopsManagement.style.display = 'block';
         }
 
-        // Handle shop form submission
         function handleShopFormSubmit(e) {
             e.preventDefault();
-
+            let config;
+            try {
+                config = JSON.parse(document.getElementById('shop-config').value);
+            } catch (err) {
+                showAlert('Configuration is not valid JSON: ' + err.message, 'warning');
+                return;
+            }
             const shopData = {
                 code: document.getElementById('shop-code').value.trim(),
                 name: document.getElementById('shop-name').value.trim(),
-                config: JSON.parse(document.getElementById('shop-config').value),
+                config: config,
                 active: document.getElementById('shop-active').checked
             };
-
-            // Validate required fields
             if (!shopData.code || !shopData.name) {
                 showAlert('Shop code and name are required', 'warning');
                 return;
@@ -352,179 +315,75 @@
 
             let url = `${API_BASE}/admin-api/shops`;
             let method = 'POST';
-
             if (currentShopId) {
                 url = `${API_BASE}/admin-api/shops/${currentShopId}`;
                 method = 'PUT';
+            } else {
+                shopData.username = document.getElementById('shop-username').value.trim();
+                shopData.password = document.getElementById('shop-password').value;
+                if (!shopData.username) { showAlert('Shopkeeper username is required', 'warning'); return; }
+                if (shopData.password.length < 6) { showAlert('Shopkeeper password must be at least 6 characters', 'warning'); return; }
             }
 
             fetch(url, {
                 method: method,
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-XSRF-TOKEN': getCsrfToken()
-                },
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': getCsrfToken() },
                 body: JSON.stringify(shopData)
             })
-            .then(response => {
-                if (!response.ok) {
-                    return response.text().then(text => { throw new Error(text || `HTTP error! status: ${response.status}`); });
-                }
-                return response.json();
-            })
+            .then(readJsonOrThrow)
             .then(() => {
                 showAlert('Shop saved successfully', 'success');
                 hideShopForm();
                 fetchShops();
             })
             .catch(error => {
-                console.error('Error saving shop:', error);
-                showAlert(`Failed to save shop: ${error.message}`, 'danger');
+                if (error.message !== 'Unauthorized') showAlert('Failed to save shop: ' + error.message, 'danger');
             });
         }
 
-        // Fetch tokens for a shop
-        function fetchShopTokens(shopId, shopName) {
-            currentShopId = shopId;
-            currentShopName = shopName;
-
-            fetch(`${API_BASE}/admin-api/shops/${shopId}/tokens`, {
-                headers: {
-                    'X-XSRF-TOKEN': getCsrfToken()
-                }
+        function toggleShop(id, currentlyActive) {
+            const next = !currentlyActive;
+            if (!confirm((next ? 'Enable' : 'Disable') + ' this shop? ' + (next ? '' : 'The shopkeeper will not be able to log in.'))) return;
+            fetch(`${API_BASE}/admin-api/shops/${id}/active`, {
+                method: 'PUT',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': getCsrfToken() },
+                body: JSON.stringify({ active: next })
             })
-            .then(response => {
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`);
-                }
-                return response.json();
-            })
-            .then(tokens => {
-                renderTokensTable(tokens);
-                tokensShopName.textContent = shopName;
-                shopsManagement.style.display = 'none';
-                tokensManagement.style.display = 'block';
-            })
-            .catch(error => {
-                console.error('Error fetching tokens:', error);
-                showAlert('Failed to load tokens', 'danger');
-            });
+            .then(readJsonOrThrow)
+            .then(() => { showAlert('Shop ' + (next ? 'enabled' : 'disabled'), 'success'); fetchShops(); })
+            .catch(error => { if (error.message !== 'Unauthorized') showAlert(error.message, 'danger'); });
         }
 
-        // Render tokens table
-        function renderTokensTable(tokens) {
-            tokensTableBody.innerHTML = '';
+        function resetPassword(id) {
+            const pwd = prompt('New password for this shopkeeper (at least 6 characters):');
+            if (pwd === null) return;
+            if (pwd.length < 6) { showAlert('Password must be at least 6 characters', 'warning'); return; }
+            fetch(`${API_BASE}/admin-api/shops/${id}/password`, {
+                method: 'PUT',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': getCsrfToken() },
+                body: JSON.stringify({ password: pwd })
+            })
+            .then(readJsonOrThrow)
+            .then(() => showAlert('Password reset', 'success'))
+            .catch(error => { if (error.message !== 'Unauthorized') showAlert(error.message, 'danger'); });
+        }
 
-            if (tokens.length === 0) {
-                tokensTableBody.innerHTML = '<tr><td colspan="6" class="text-center">No tokens found</td></tr>';
-                return;
-            }
-
-            tokens.forEach(token => {
-                const row = document.createElement('tr');
-                const tokenPreview = token.tokenHash ? `${token.tokenHash.substring(0, 8)}...${token.tokenHash.substring(token.tokenHash.length - 4)}` : 'N/A';
-                const expiresAt = token.expiresAt ? new Date(token.expiresAt).toLocaleString() : 'N/A';
-                const lastUsedAt = token.lastUsedAt ? new Date(token.lastUsedAt).toLocaleString() : 'Never';
-
-                row.innerHTML = `
-                    <td>${token.id}</td>
-                    <td>${tokenPreview}</td>
-                    <td>${expiresAt}</td>
-                    <td>${token.revoked ? '<span class="badge bg-danger">Yes</span>' : '<span class="badge bg-success">No</span>'}</td>
-                    <td>${lastUsedAt}</td>
-                    <td>
-                        ${!token.revoked ? `<button class="btn btn-sm btn-outline-danger btn-revoke-token" data-id="${token.id}">Revoke</button>` : ''}
-                    </td>
-                `;
-                tokensTableBody.appendChild(row);
-            });
-
-            // Add event listeners to revoke buttons
-            document.querySelectorAll('.btn-revoke-token').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const tokenId = btn.getAttribute('data-id');
-                    revokeToken(tokenId);
+        /** Reads a JSON response, or throws with the server's error message. */
+        function readJsonOrThrow(response) {
+            if (response.status === 401) { window.location.href = '/admin-login.html'; throw new Error('Unauthorized'); }
+            if (!response.ok) {
+                return response.text().then(t => {
+                    let msg = t;
+                    try { const j = JSON.parse(t); msg = j.error || j.message || t; } catch (e) { /* plain text */ }
+                    throw new Error(msg || ('HTTP ' + response.status));
                 });
-            });
-        }
-
-        // Generate token for current shop
-        function generateToken() {
-            if (!currentShopId) {
-                showAlert('No shop selected', 'warning');
-                return;
             }
-
-            fetch(`${API_BASE}/admin-api/shops/${currentShopId}/tokens`, {
-                method: 'POST',
-                headers: {
-                    'X-XSRF-TOKEN': getCsrfToken()
-                }
-            })
-            .then(response => {
-                if (!response.ok) {
-                    return response.text().then(text => { throw new Error(text || `HTTP error! status: ${response.status}`); });
-                }
-                return response.json();
-            })
-            .then(data => {
-                // Show token in modal
-                tokenValueInput.value = data.token; // Assuming the response contains the plain token
-                const baseUrl = window.location.origin;
-                shopLinkInput.value = `${baseUrl}/app.html#token=${data.token}`;
-
-                const tokenModal = new bootstrap.Modal(document.getElementById('tokenModal'));
-                tokenModal.show();
-            })
-            .catch(error => {
-                console.error('Error generating token:', error);
-                showAlert(`Failed to generate token: ${error.message}`, 'danger');
-            });
+            return response.status === 204 ? null : response.json();
         }
 
-        // Revoke token
-        function revokeToken(tokenId) {
-            if (!confirm('Are you sure you want to revoke this token? This action cannot be undone.')) {
-                return;
-            }
-
-            fetch(`${API_BASE}/admin-api/tokens/${tokenId}`, {
-                method: 'DELETE',
-                headers: {
-                    'X-XSRF-TOKEN': getCsrfToken()
-                }
-            })
-            .then(response => {
-                if (!response.ok) {
-                    return response.text().then(text => { throw new Error(text || `HTTP error! status: ${response.status}`); });
-                }
-                return response.json();
-            })
-            .then(() => {
-                showAlert('Token revoked successfully', 'success');
-                // Refresh tokens table
-                fetchShopTokens(currentShopId, currentShopName);
-            })
-            .catch(error => {
-                console.error('Error revoking token:', error);
-                showAlert(`Failed to revoke token: ${error.message}`, 'danger');
-            });
-        }
-
-        // Copy token to clipboard
-        function copyToken() {
-            tokenValueInput.select();
-            document.execCommand('copy');
-            showAlert('Token copied to clipboard!', 'success');
-        }
-
-        // Back to shops list
-        function backToShops() {
-            tokensManagement.style.display = 'none';
-            shopsManagement.style.display = 'block';
-        }
-
-        // Initialize when page loads
         document.addEventListener('DOMContentLoaded', init);
     </script>
 </body>
